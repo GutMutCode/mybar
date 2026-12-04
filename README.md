@@ -10,6 +10,10 @@ It replaces the menu bar area with floating "islands", spring animations, and fr
 
 ![Bar](docs/bar.png)
 
+*Hovering the status island unfolds every value:*
+
+![Bar with the status island hovered](docs/bar-hover.png)
+
 <p>
   <img src="docs/volume.png" width="320" alt="Volume popup">
   <img src="docs/calendar.png" width="260" alt="Calendar popup">
