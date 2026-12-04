@@ -364,16 +364,60 @@ struct MediaPopup: View {
         Text([media.artist, media.album].filter { !$0.isEmpty }.joined(separator: " — "))
           .font(.system(size: 11.5)).foregroundStyle(Theme.dim).lineLimit(1)
       }
-      HStack(spacing: 22) {
-        MediaButton(symbol: "backward.fill", size: 15) { media.command("previous") }
+      if media.canSeek { MediaProgress() }
+      HStack(spacing: media.canSeek ? 8 : 22) {
+        MediaButton(symbol: "backward.fill", size: media.canSeek ? 11 : 15, subtle: media.canSeek) { media.command("previous") }
+        if media.canSeek {
+          MediaButton(symbol: "gobackward.15", size: 17) { media.skip(-15) }
+        }
         MediaButton(symbol: media.playing ? "pause.fill" : "play.fill", size: 22, prominent: true) {
           media.command("togglePlayPause")
         }
-        MediaButton(symbol: "forward.fill", size: 15) { media.command("next") }
+        if media.canSeek {
+          MediaButton(symbol: "goforward.15", size: 17) { media.skip(15) }
+        }
+        MediaButton(symbol: "forward.fill", size: media.canSeek ? 11 : 15, subtle: media.canSeek) { media.command("next") }
       }
     }
     .frame(width: 240)
     .padding(.vertical, 4)
+    .onAppear { media.fastPolling = true }
+    .onDisappear { media.fastPolling = false }
+  }
+}
+
+/// Elapsed / remaining time with a thin progress bar (extrapolated between reports).
+struct MediaProgress: View {
+  @ObservedObject private var media = MediaStore.shared
+
+  var body: some View {
+    TimelineView(.periodic(from: .now, by: 0.5)) { tl in
+      let pos = media.position(at: tl.date)
+      let frac = media.duration > 0 ? pos / media.duration : 0
+      VStack(spacing: 4) {
+        GeometryReader { g in
+          Capsule().fill(Color.white.opacity(0.12))
+            .overlay(alignment: .leading) {
+              Capsule().fill(Theme.accent).frame(width: max(4, g.size.width * frac))
+            }
+        }
+        .frame(height: 4)
+        HStack {
+          Text(Self.format(pos))
+          Spacer()
+          Text("-" + Self.format(media.duration - pos))
+        }
+        .font(.system(size: 10, weight: .medium).monospacedDigit())
+        .foregroundStyle(Theme.dim)
+      }
+      .animation(.linear(duration: 0.5), value: frac)
+    }
+  }
+
+  static func format(_ t: Double) -> String {
+    let s = max(0, Int(t.rounded(.down)))
+    return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+                     : String(format: "%d:%02d", s / 60, s % 60)
   }
 }
 
@@ -381,6 +425,7 @@ struct MediaButton: View {
   let symbol: String
   let size: CGFloat
   var prominent = false
+  var subtle = false
   let action: () -> Void
   @State private var hovering = false
 
@@ -388,8 +433,8 @@ struct MediaButton: View {
     Image(systemName: symbol)
       .font(.system(size: size, weight: .bold))
       .contentTransition(.symbolEffect(.replace))
-      .foregroundStyle(prominent ? Theme.crust : Theme.text)
-      .frame(width: prominent ? 46 : 34, height: prominent ? 46 : 34)
+      .foregroundStyle(prominent ? Theme.crust : subtle ? Theme.dim : Theme.text)
+      .frame(width: prominent ? 46 : subtle ? 28 : 34, height: prominent ? 46 : subtle ? 28 : 34)
       .background(Circle().fill(prominent ? Theme.accent : Color.white.opacity(hovering ? 0.12 : 0)))
       .scaleEffect(hovering ? 1.08 : 1)
       .contentShape(Circle())

@@ -235,27 +235,72 @@ final class MediaStore: ObservableObject {
   @Published private(set) var album = ""
   @Published private(set) var playing = false
   @Published private(set) var artwork: NSImage?
+  @Published private(set) var duration: Double = 0
 
   var hasMedia: Bool { !title.isEmpty }
+  var canSeek: Bool { duration > 0 }
+
+  // Position tracking. The player reports its elapsed time only on play / pause / seek events
+  // (no timestamp reaches nowplaying-cli), so we anchor that value to the moment we first see it
+  // and extrapolate while playing.
+  private var anchorPosition: Double = 0
+  private var anchorDate = Date()
+  private var lastReported: (elapsed: Double, rate: Double)?
+  private var rate: Double = 0
+  private var timer: Timer?
+
+  /// Polls faster while the popup is open so the position stays accurate.
+  var fastPolling = false {
+    didSet { if fastPolling != oldValue { schedule(); if fastPolling { poll() } } }
+  }
 
   private init() {
     poll()
-    Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.poll() }
+    schedule()
+  }
+
+  private func schedule() {
+    timer?.invalidate()
+    timer = Timer.scheduledTimer(withTimeInterval: fastPolling ? 0.5 : 3, repeats: true) { [weak self] _ in self?.poll() }
+  }
+
+  /// Current playback position in seconds.
+  func position(at date: Date = Date()) -> Double {
+    let p = anchorPosition + (playing ? date.timeIntervalSince(anchorDate) * rate : 0)
+    return duration > 0 ? min(max(p, 0), duration) : max(p, 0)
   }
 
   func poll() {
-    Shell.run("nowplaying-cli get title artist album playbackRate") { out in
-      let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map {
-        $0 == "null" ? "" : String($0)
+    Shell.run("nowplaying-cli get-raw") { out in
+      let json = (try? JSONSerialization.jsonObject(with: Data(out.utf8))) as? [String: Any] ?? [:]
+      func str(_ k: String) -> String { json["kMRMediaRemoteNowPlayingInfo" + k] as? String ?? "" }
+      func num(_ k: String) -> Double { (json["kMRMediaRemoteNowPlayingInfo" + k] as? NSNumber)?.doubleValue ?? 0 }
+
+      let title = str("Title")
+      let changed = title != self.title
+      self.title = title
+      self.artist = str("Artist")
+      self.album = str("Album")
+      self.duration = num("Duration")
+      let elapsed = num("ElapsedTime"), rate = num("PlaybackRate")
+      let predicted = self.position()
+
+      if changed || self.lastReported == nil {
+        self.anchor(elapsed)
+      } else if let last = self.lastReported, last.elapsed != elapsed || last.rate != rate {
+        // New report from the player: trust it, unless it only echoes a seek we already applied.
+        if rate == 0 || abs(elapsed - predicted) > 1.5 || last.rate == 0 { self.anchor(elapsed) }
       }
-      guard lines.count >= 4 else { return }
-      let changed = lines[0] != self.title
-      self.title = lines[0]
-      self.artist = lines[1]
-      self.album = lines[2]
-      self.playing = (Double(lines[3]) ?? 0) > 0
+      self.lastReported = (elapsed, rate)
+      self.rate = rate > 0 ? rate : 1
+      self.playing = rate > 0
       if changed { self.loadArtwork() }
     }
+  }
+
+  private func anchor(_ position: Double) {
+    anchorPosition = position
+    anchorDate = Date()
   }
 
   private func loadArtwork() {
@@ -274,5 +319,14 @@ final class MediaStore: ObservableObject {
     Shell.run("nowplaying-cli \(c)") { _ in
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.poll() }
     }
+  }
+
+  /// Jump `delta` seconds from the current position (e.g. ±15).
+  func skip(_ delta: Double) {
+    guard canSeek else { return }
+    let target = min(max(position() + delta, 0), max(duration - 1, 0))
+    anchor(target)
+    objectWillChange.send()
+    command(String(format: "seek %.2f", target))
   }
 }

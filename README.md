@@ -23,7 +23,7 @@ It replaces the menu bar area with floating "islands", spring animations, and fr
 | Spaces | yabai spaces per display with real app icons; active space highlight slides between spaces | right-click: layout (BSP / Stack / Float), balance, create / destroy space |
 | Layout | current yabai layout, `n/m` position in a stack; expands on hover | click cycles bsp → stack → float |
 | Front app | icon + name, animated on switch | — |
-| Media | now playing + equalizer animation (centered, only while something plays) | artwork, previous / play-pause / next |
+| Media | now playing + equalizer animation (centered, only while something plays) | artwork, progress bar, previous / −15 s / play-pause / +15 s / next |
 | CPU | sparkline + usage | larger graph, top processes |
 | Wi-Fi | signal-strength symbol + SSID | IP, router, RSSI |
 | Bluetooth | lowest battery of connected devices | connect / disconnect devices, power toggle |
