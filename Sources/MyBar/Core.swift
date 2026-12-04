@@ -216,16 +216,26 @@ struct PopupButton<Label: View, Popup: View>: View {
         GeometryReader { g in
           Color.clear
             .onAppear { frame = g.frame(in: .global) }
-            .onChange(of: g.frame(in: .global)) { _, f in frame = f }
+            .onChange(of: g.frame(in: .global)) { _, f in
+              frame = f
+              if let rect = screenRect() {
+                PopupManager.shared.itemMoved(id: "\(ctx.id).\(id)", item: rect, screen: ctx.screen)
+              }
+            }
         }
       )
   }
 
-  private func open() {
-    guard let window = ctx.window else { return }
+  /// This item's frame in screen coordinates.
+  private func screenRect() -> NSRect? {
+    guard let window = ctx.window else { return nil }
     let height = window.contentView?.bounds.height ?? window.frame.height
     let local = NSRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)
-    let onScreen = window.convertToScreen(local)
+    return window.convertToScreen(local)
+  }
+
+  private func open() {
+    guard let window = ctx.window, let onScreen = screenRect() else { return }
     onOpen?()
     PopupManager.shared.toggle(
       id: "\(ctx.id).\(id)",

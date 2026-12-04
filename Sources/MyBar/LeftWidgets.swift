@@ -59,12 +59,25 @@ struct BarView: View {
             BatteryWidget()
           }
           .environment(\.statusHover, statusHover)
-          .onHover { h in
-            // Small delay on leave so brushing past the edge doesn't make the island flicker.
+          // Unfold only once the pointer *rests* on the island: while it is still moving towards
+          // an item nothing shifts under it, so clicks land where they were aimed.
+          .onContinuousHover { phase in
             hoverWork?.cancel()
-            let work = DispatchWorkItem { withAnimation(Theme.spring) { statusHover = h } }
+            let inside: Bool, delay: Double
+            switch phase {
+            case .active: (inside, delay) = (true, 0.5)  // restarts on every move
+            case .ended: (inside, delay) = (false, 0.4)
+            }
+            if inside && statusHover { return }          // already open: keep it steady
+            let work = DispatchWorkItem {
+              // Not while a popup is open: the card would no longer line up with its item.
+              if inside && PopupManager.shared.currentID != nil { return }
+              // Nor right after closing one with a click: wait for the pointer to move again.
+              if inside && Date().timeIntervalSince(PopupManager.shared.lastCloseDate) < 0.6 { return }
+              withAnimation(Theme.spring) { statusHover = inside }
+            }
             hoverWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + (h ? 0.15 : 0.4), execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
           }
           .reveal(appeared, 3)
           Island { ClockWidget() }.reveal(appeared, 4)

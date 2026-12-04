@@ -94,7 +94,10 @@ struct PopupEntry {
 
 final class PopupState: ObservableObject {
   @Published var entry: PopupEntry?
+  /// Drives geometry (spring).
   @Published var visible = false
+  /// Drives the island card's opacity, animated separately from its geometry.
+  @Published var shown = false
   /// Size of the visible card; animated when the content changes.
   @Published var size: CGSize = .zero
   var canvasWidth: CGFloat = 0
@@ -135,6 +138,8 @@ final class PopupManager {
   private(set) var currentID: String?
   private var monitors: [Any] = []
   private var lastClosed: (id: String, at: Date)?
+  /// When the last popup closed (used to avoid unfolding the status island right after a click).
+  var lastCloseDate: Date { lastClosed?.at ?? .distantPast }
   private var pendingClose: DispatchWorkItem?
 
   static let morph = Animation.spring(response: 0.36, dampingFraction: 0.84)
@@ -191,10 +196,22 @@ final class PopupManager {
       withAnimation(island ? .spring(response: 0.3, dampingFraction: 0.92) : .easeIn(duration: 0.13)) {
         state.visible = false
       }
+      // Fade out as the card arrives at its item, so it melts into the button instead of popping.
+      withAnimation(.easeIn(duration: 0.15).delay(0.04)) { state.shown = false }
       DispatchQueue.main.asyncAfter(deadline: .now() + (island ? 0.32 : 0.15)) { panel.orderOut(nil) }
     } else {
       panel.orderOut(nil)
     }
+  }
+
+  /// The open popup's item moved (e.g. the status island folded): keep the card attached to it.
+  func itemMoved(id: String, item: NSRect, screen: NSScreen) {
+    guard id == currentID, let state, var entry = state.entry, entry.id == id else { return }
+    let f = screen.frame
+    let rect = CGRect(x: item.minX - f.minX, y: f.maxY - item.maxY, width: item.width, height: item.height)
+    guard rect != entry.item else { return }
+    entry = PopupEntry(id: entry.id, item: rect, content: entry.content)
+    withAnimation(Theme.spring) { state.entry = entry }
   }
 
   private func installMonitors() {
@@ -256,6 +273,7 @@ struct PopupCanvas: View {
         state.size = size
         DispatchQueue.main.async {
           withAnimation(.spring(response: 0.34, dampingFraction: 0.74)) { state.visible = true }
+          withAnimation(.easeOut(duration: 0.14)) { state.shown = true }
         }
       } else {
         withAnimation(PopupManager.morph) { state.size = size }
@@ -299,7 +317,7 @@ struct PopupCanvas: View {
     .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
     .shadow(color: .black.opacity(open ? 0.4 : 0), radius: 14, y: 8)
     .scaleEffect(island || open ? 1 : 0.6, anchor: anchor)
-    .opacity(island ? 1 : (open ? 1 : 0))
+    .opacity(island ? (state.shown ? 1 : 0) : (open ? 1 : 0))
     .offset(x: frame.minX, y: frame.minY + (island || open ? 0 : -6))
   }
 }
