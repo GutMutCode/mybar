@@ -29,6 +29,9 @@ private func loadColor(_ v: Double) -> Color {
 
 struct CPUWidget: View {
   @ObservedObject private var cpu = CPUStore.shared
+  @Environment(\.statusHover) private var hover
+  /// Sustained load: on after 3 samples (~6 s) at 70 %+, off once it drops under 50 %.
+  @State private var busy = false
 
   var body: some View {
     PopupButton(id: "cpu", onOpen: { cpu.loadTop() }) {
@@ -38,13 +41,22 @@ struct CPUWidget: View {
           Sparkline(values: cpu.history).stroke(loadColor(cpu.usage), lineWidth: 1.2)
         }
         .frame(width: 30, height: 14)
-        Text("\(Int((cpu.usage * 100).rounded()))%")
-          .font(Theme.small)
-          .monospacedDigit()
-          .frame(width: 26, alignment: .trailing)
+        // Updates every 2s on every screen: redraw once, don't animate (keeps idle CPU near zero).
+        .transaction { $0.animation = nil }
+        if busy || hover {
+          Text("\(Int((cpu.usage * 100).rounded()))%")
+            .font(Theme.small)
+            .monospacedDigit()
+            .foregroundStyle(busy ? loadColor(cpu.usage) : Theme.text)
+            .frame(width: 26, alignment: .trailing)
+            .transition(.unfold)
+        }
       }
-      // Updates every 2s on every screen: redraw once, don't animate (keeps idle CPU near zero).
-      .transaction { $0.animation = nil }
+      .animation(Theme.spring, value: busy || hover)
+      .onChange(of: cpu.usage) { _, u in
+        let on = busy ? u >= 0.5 : cpu.history.suffix(3).allSatisfy { $0 >= 0.7 }
+        if on != busy { busy = on }
+      }
     } popup: {
       CPUPopup()
     }
@@ -86,6 +98,10 @@ struct CPUPopup: View {
 
 struct WiFiWidget: View {
   @ObservedObject private var wifi = WiFiStore.shared
+  @ObservedObject private var reveal = RevealStore.shared
+  @Environment(\.statusHover) private var hover
+
+  private var show: Bool { hover || reveal.active.contains(.wifi) }
 
   var body: some View {
     PopupButton(id: "wifi", onOpen: { wifi.refresh() }) {
@@ -93,10 +109,14 @@ struct WiFiWidget: View {
         Image(systemName: wifi.ssid == nil ? "wifi.slash" : "wifi", variableValue: wifi.strength)
           .font(.system(size: 12, weight: .semibold))
           .foregroundStyle(wifi.ssid == nil ? Theme.dim : Theme.text)
-        if let ssid = wifi.ssid {
-          Text(ssid).font(Theme.small).lineLimit(1).frame(maxWidth: 110)
+          .contentTransition(.symbolEffect(.replace))
+        if show {
+          Text(wifi.ssid ?? "Disconnected").font(Theme.small).lineLimit(1).frame(maxWidth: 110)
+            .foregroundStyle(wifi.ssid == nil ? Theme.dim : Theme.text)
+            .transition(.unfold)
         }
       }
+      .animation(Theme.spring, value: show)
     } popup: {
       WiFiPopup()
     }
@@ -127,6 +147,11 @@ struct WiFiPopup: View {
 
 struct BluetoothWidget: View {
   @ObservedObject private var bt = BluetoothStore.shared
+  @ObservedObject private var reveal = RevealStore.shared
+  @Environment(\.statusHover) private var hover
+
+  private var low: Bool { (bt.lowestBattery ?? 100) <= 20 }
+  private var show: Bool { hover || low || reveal.active.contains(.bluetooth) }
 
   var body: some View {
     PopupButton(id: "bluetooth", onOpen: { bt.refresh() }) {
@@ -135,13 +160,15 @@ struct BluetoothWidget: View {
           .font(.system(size: 11, weight: .bold))
           .foregroundStyle(!bt.powered || bt.connected.isEmpty ? Theme.dim : Theme.text)
           .symbolEffect(.bounce, value: bt.connected.count)
-        if let pct = bt.lowestBattery {
+        if show, let pct = bt.lowestBattery {
           Text("\(pct)%")
             .font(Theme.small)
             .monospacedDigit()
-            .foregroundStyle(pct <= 20 ? Theme.red : Theme.text)
+            .foregroundStyle(low ? Theme.red : Theme.text)
+            .transition(.unfold)
         }
       }
+      .animation(Theme.spring, value: show)
     } popup: {
       BluetoothPopup()
     }
@@ -199,6 +226,10 @@ struct BluetoothPopup: View {
 
 struct VolumeWidget: View {
   @ObservedObject private var audio = AudioStore.shared
+  @ObservedObject private var reveal = RevealStore.shared
+  @Environment(\.statusHover) private var hover
+
+  private var show: Bool { hover || reveal.active.contains(.volume) }
 
   private var symbol: String {
     guard let d = audio.current, !d.isBuiltIn else {
@@ -214,15 +245,19 @@ struct VolumeWidget: View {
           .font(.system(size: 12, weight: .semibold))
           .contentTransition(.symbolEffect(.replace))
           .frame(width: 18)
-        Text(audio.settable ? "\(Int((audio.volume * 100).rounded()))%" : "고정")
-          .font(Theme.small)
-          .monospacedDigit()
-          .contentTransition(.numericText())
-          .frame(minWidth: 26, alignment: .trailing)
+        if show {
+          Text(audio.settable ? "\(Int((audio.volume * 100).rounded()))%" : "고정")
+            .font(Theme.small)
+            .monospacedDigit()
+            .contentTransition(.numericText())
+            .frame(minWidth: 26, alignment: .trailing)
+            .transition(.unfold)
+        }
       }
       .foregroundStyle(audio.muted || !audio.settable ? Theme.dim : Theme.text)
       .animation(Theme.snappy, value: audio.volume)
       .animation(Theme.spring, value: audio.current)
+      .animation(Theme.spring, value: show)
     } popup: {
       VolumePopup()
     }
@@ -270,6 +305,11 @@ struct VolumePopup: View {
 
 struct BatteryWidget: View {
   @ObservedObject private var battery = BatteryStore.shared
+  @ObservedObject private var reveal = RevealStore.shared
+  @Environment(\.statusHover) private var hover
+
+  private var low: Bool { battery.percent <= 20 && !battery.onAC }
+  private var show: Bool { hover || low || reveal.active.contains(.battery) }
 
   private var color: Color {
     if battery.charging || battery.onAC { return Theme.text }
@@ -296,12 +336,16 @@ struct BatteryWidget: View {
           Image(systemName: symbol)
             .font(.system(size: 13, weight: .regular))
             .contentTransition(.symbolEffect(.replace))
-          Text("\(battery.percent)%")
-            .font(Theme.small)
-            .monospacedDigit()
-            .contentTransition(.numericText())
+          if show {
+            Text("\(battery.percent)%")
+              .font(Theme.small)
+              .monospacedDigit()
+              .contentTransition(.numericText())
+              .transition(.unfold)
+          }
         }
         .foregroundStyle(color)
+        .animation(Theme.spring, value: show)
         .animation(Theme.spring, value: battery.percent)
         .animation(Theme.spring, value: battery.charging)
       } popup: {

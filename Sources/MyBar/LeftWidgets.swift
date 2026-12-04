@@ -22,6 +22,8 @@ struct BarView: View {
   @EnvironmentObject private var ctx: BarContext
   @State private var appeared = false
   @State private var edges: [String: CGFloat] = [:]
+  @State private var statusHover = false
+  @State private var hoverWork: DispatchWorkItem?
 
   /// Widest the centred media island may be without touching either side (gap 10pt each side).
   private var mediaRoom: CGFloat {
@@ -55,6 +57,14 @@ struct BarView: View {
             BluetoothWidget()
             VolumeWidget()
             BatteryWidget()
+          }
+          .environment(\.statusHover, statusHover)
+          .onHover { h in
+            // Small delay on leave so brushing past the edge doesn't make the island flicker.
+            hoverWork?.cancel()
+            let work = DispatchWorkItem { statusHover = h }
+            hoverWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + (h ? 0.15 : 0.4), execute: work)
           }
           .reveal(appeared, 3)
           Island { ClockWidget() }.reveal(appeared, 4)

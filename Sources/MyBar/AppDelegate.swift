@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     _ = WiFiStore.shared
     _ = BluetoothStore.shared
     _ = MediaStore.shared
+    _ = RevealStore.shared
     _ = FrontAppStore.shared
 
     buildBars()

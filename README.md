@@ -31,6 +31,10 @@ It replaces the menu bar area with floating "islands", spring animations, and fr
 | Battery | level with color states | time remaining, charge bar |
 | Clock | `Fri. 04 Dec.  14:56` | month calendar |
 
+Status values (CPU %, SSID, Bluetooth / volume / battery levels) stay folded behind their icons and
+unfold when something happens — a volume or network change, a device connecting, the charger being
+plugged in — or while low / under load; hover the status island to see them all.
+
 Volume and battery are event-driven (CoreAudio / IOKit listeners), CPU uses `host_processor_info`,
 and yabai state is fetched as one consistent snapshot per (debounced) event.
 Idle cost is roughly 0.5 % CPU and ~35 MB RAM.
