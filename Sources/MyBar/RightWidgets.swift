@@ -42,7 +42,8 @@ struct CPUWidget: View {
         }
         .frame(width: 30, height: 14)
         // Updates every 2s on every screen: redraw once, don't animate (keeps idle CPU near zero).
-        .transaction { $0.animation = nil }
+        // Scoped to the data so the graph still moves with the island when it resizes.
+        .animation(nil, value: cpu.history)
         if busy || hover {
           Text("\(Int((cpu.usage * 100).rounded()))%")
             .font(Theme.small)
@@ -55,7 +56,7 @@ struct CPUWidget: View {
       .animation(Theme.spring, value: busy || hover)
       .onChange(of: cpu.usage) { _, u in
         let on = busy ? u >= 0.5 : cpu.history.suffix(3).allSatisfy { $0 >= 0.7 }
-        if on != busy { busy = on }
+        if on != busy { withAnimation(Theme.spring) { busy = on } }
       }
     } popup: {
       CPUPopup()

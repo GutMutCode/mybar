@@ -48,10 +48,10 @@ final class RevealStore: ObservableObject {
   func flash(_ key: RevealKey, _ seconds: Double) {
     let token = UUID()
     tokens[key] = token
-    if !active.contains(key) { active.insert(key) }
+    if !active.contains(key) { _ = withAnimation(Theme.spring) { active.insert(key) } }
     DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
       guard let self, self.tokens[key] == token else { return }
-      self.active.remove(key)
+      _ = withAnimation(Theme.spring) { self.active.remove(key) }
     }
   }
 }
@@ -71,7 +71,10 @@ extension EnvironmentValues {
 extension AnyTransition {
   /// How a folded value slides out from behind its icon.
   static var unfold: AnyTransition {
+    // Removal fades out quickly: the neighbours slide over the space at once, so a slow
+    // fade would overlap them.
     .asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.6, anchor: .leading)),
-                removal: .opacity.combined(with: .scale(scale: 0.6, anchor: .leading)))
+                removal: .opacity.combined(with: .scale(scale: 0.6, anchor: .leading))
+                  .animation(.easeOut(duration: 0.1)))
   }
 }

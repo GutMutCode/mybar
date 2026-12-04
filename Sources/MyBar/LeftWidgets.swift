@@ -62,7 +62,7 @@ struct BarView: View {
           .onHover { h in
             // Small delay on leave so brushing past the edge doesn't make the island flicker.
             hoverWork?.cancel()
-            let work = DispatchWorkItem { statusHover = h }
+            let work = DispatchWorkItem { withAnimation(Theme.spring) { statusHover = h } }
             hoverWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + (h ? 0.15 : 0.4), execute: work)
           }
@@ -76,7 +76,10 @@ struct BarView: View {
       MediaWidget(room: mediaRoom).reveal(appeared, 2)
     }
     .coordinateSpace(name: "bar")
-    .onPreferenceChange(EdgeKey.self) { edges = $0 }
+    .onPreferenceChange(EdgeKey.self) { e in
+      // Same spring as the side groups, so the media island resizes in step with them.
+      if e != edges { withAnimation(Theme.spring) { edges = e } }
+    }
     .overlay(alignment: .bottom) {
       Rectangle().fill(Color.white.opacity(0.04)).frame(height: 1)
     }
@@ -282,9 +285,15 @@ struct MediaWidget: View {
   /// Space available between the left and right groups (the island must fit inside it).
   let room: CGFloat
   @ObservedObject private var media = MediaStore.shared
+  /// Natural (untruncated) width of "title  artist".
+  @State private var natural: CGFloat = 0
 
   // island padding (3+3) + button padding (8+8) + stroke
   private var labelWidth: CGFloat { min(320, room - 24) }
+  // artwork 18 + equalizer 10.5 + two 8pt gaps
+  private var textRoom: CGFloat { max(0, labelWidth - 44.5) }
+  private var textWidth: CGFloat { min(natural, textRoom) }
+  private var truncated: Bool { natural > textRoom + 0.5 }
   private var visible: Bool { media.hasMedia && labelWidth >= 110 }
 
   var body: some View {
@@ -292,12 +301,32 @@ struct MediaWidget: View {
       if visible {
         Island {
           PopupButton(id: "media") {
-            // Full line if it fits; otherwise drop the artist, then truncate the title.
-            ViewThatFits(in: .horizontal) {
-              line(withArtist: true)
-              line(withArtist: false)
+            HStack(spacing: 8) {
+              Artwork(image: media.artwork, size: 18, radius: 4)
+              // The text keeps its natural layout and is clipped by an animated width with a
+              // soft fade, so resizing glides instead of jumping between truncations.
+              HStack(spacing: 8) {
+                Text(media.title)
+                if !media.artist.isEmpty { Text(media.artist).foregroundStyle(Theme.dim) }
+              }
+              .font(Theme.font)
+              .lineLimit(1)
+              .fixedSize()
+              .background(GeometryReader { g in
+                Color.clear
+                  .onAppear { natural = g.size.width }
+                  .onChange(of: g.size.width) { _, w in natural = w }
+              })
+              .frame(width: textWidth, alignment: .leading)
+              .mask(
+                HStack(spacing: 0) {
+                  Rectangle()
+                  LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: truncated ? 22 : 0)
+                }
+              )
+              EqualizerBars(playing: media.playing)
             }
-            .frame(maxWidth: labelWidth)
           } popup: {
             MediaPopup()
           }
@@ -306,17 +335,7 @@ struct MediaWidget: View {
       }
     }
     .animation(Theme.spring, value: visible)
-  }
-
-  private func line(withArtist: Bool) -> some View {
-    HStack(spacing: 8) {
-      Artwork(image: media.artwork, size: 18, radius: 4)
-      Text(media.title).font(Theme.font).lineLimit(1)
-      if withArtist && !media.artist.isEmpty {
-        Text(media.artist).font(Theme.font).foregroundStyle(Theme.dim).lineLimit(1).fixedSize()
-      }
-      EqualizerBars(playing: media.playing)
-    }
+    .animation(Theme.spring, value: truncated)
   }
 }
 
