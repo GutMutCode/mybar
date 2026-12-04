@@ -2,37 +2,71 @@ import SwiftUI
 
 // MARK: - Bar layout
 
+/// Measured x-positions of the left group's trailing edge and the right group's leading edge.
+private struct EdgeKey: PreferenceKey {
+  static var defaultValue: [String: CGFloat] = [:]
+  static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
+    value.merge(nextValue()) { $1 }
+  }
+}
+
+private extension View {
+  func reportEdge(_ key: String, _ edge: @escaping (CGRect) -> CGFloat) -> some View {
+    background(GeometryReader { g in
+      Color.clear.preference(key: EdgeKey.self, value: [key: edge(g.frame(in: .named("bar")))])
+    })
+  }
+}
+
 struct BarView: View {
   @EnvironmentObject private var ctx: BarContext
   @State private var appeared = false
+  @State private var edges: [String: CGFloat] = [:]
+
+  /// Widest the centred media island may be without touching either side (gap 10pt each side).
+  private var mediaRoom: CGFloat {
+    let width = ctx.screen.frame.width
+    let center = width / 2
+    let left = (edges["left"] ?? 0) + 10
+    let right = (edges["right"] ?? width) - 10
+    return max(0, 2 * min(center - left, right - center))
+  }
 
   var body: some View {
     ZStack {
       Theme.bar
       HStack(spacing: 6) {
-        Island { AppleWidget() }.reveal(appeared, 0)
-        Island {
-          SpacesWidget()
-          IslandDivider()
-          LayoutWidget()
+        HStack(spacing: 6) {
+          Island { AppleWidget() }.reveal(appeared, 0)
+          Island {
+            SpacesWidget()
+            IslandDivider()
+            LayoutWidget()
+          }
+          .reveal(appeared, 1)
+          FrontAppWidget().reveal(appeared, 2)
         }
-        .reveal(appeared, 1)
-        FrontAppWidget().reveal(appeared, 2)
+        .reportEdge("left") { $0.maxX }
         Spacer(minLength: 12)
-        Island {
-          CPUWidget()
-          WiFiWidget()
-          BluetoothWidget()
-          VolumeWidget()
-          BatteryWidget()
+        HStack(spacing: 6) {
+          Island {
+            CPUWidget()
+            WiFiWidget()
+            BluetoothWidget()
+            VolumeWidget()
+            BatteryWidget()
+          }
+          .reveal(appeared, 3)
+          Island { ClockWidget() }.reveal(appeared, 4)
         }
-        .reveal(appeared, 3)
-        Island { ClockWidget() }.reveal(appeared, 4)
+        .reportEdge("right") { $0.minX }
       }
       .padding(.horizontal, 6)
 
-      MediaWidget().reveal(appeared, 2)
+      MediaWidget(room: mediaRoom).reveal(appeared, 2)
     }
+    .coordinateSpace(name: "bar")
+    .onPreferenceChange(EdgeKey.self) { edges = $0 }
     .overlay(alignment: .bottom) {
       Rectangle().fill(Color.white.opacity(0.04)).frame(height: 1)
     }
@@ -235,22 +269,25 @@ struct FrontAppWidget: View {
 // MARK: - Media (centre)
 
 struct MediaWidget: View {
+  /// Space available between the left and right groups (the island must fit inside it).
+  let room: CGFloat
   @ObservedObject private var media = MediaStore.shared
+
+  // island padding (3+3) + button padding (8+8) + stroke
+  private var labelWidth: CGFloat { min(320, room - 24) }
+  private var visible: Bool { media.hasMedia && labelWidth >= 110 }
 
   var body: some View {
     ZStack {
-      if media.hasMedia {
+      if visible {
         Island {
           PopupButton(id: "media") {
-            HStack(spacing: 8) {
-              Artwork(image: media.artwork, size: 18, radius: 4)
-              Text(media.title).font(Theme.font).lineLimit(1)
-              if !media.artist.isEmpty {
-                Text(media.artist).font(Theme.font).foregroundStyle(Theme.dim).lineLimit(1)
-              }
-              EqualizerBars(playing: media.playing)
+            // Full line if it fits; otherwise drop the artist, then truncate the title.
+            ViewThatFits(in: .horizontal) {
+              line(withArtist: true)
+              line(withArtist: false)
             }
-            .frame(maxWidth: 320)
+            .frame(maxWidth: labelWidth)
           } popup: {
             MediaPopup()
           }
@@ -258,7 +295,18 @@ struct MediaWidget: View {
         .transition(.scale(scale: 0.85).combined(with: .opacity))
       }
     }
-    .animation(Theme.spring, value: media.hasMedia)
+    .animation(Theme.spring, value: visible)
+  }
+
+  private func line(withArtist: Bool) -> some View {
+    HStack(spacing: 8) {
+      Artwork(image: media.artwork, size: 18, radius: 4)
+      Text(media.title).font(Theme.font).lineLimit(1)
+      if withArtist && !media.artist.isEmpty {
+        Text(media.artist).font(Theme.font).foregroundStyle(Theme.dim).lineLimit(1).fixedSize()
+      }
+      EqualizerBars(playing: media.playing)
+    }
   }
 }
 
