@@ -69,18 +69,50 @@ final class BarController {
 
 // MARK: - Popups
 
-final class PopupState: ObservableObject {
-  @Published var visible = false
+/// How a popup opens and closes. Switchable from the Apple menu (stored in user defaults).
+enum PopupStyle: String, CaseIterable {
+  /// Grows out of the clicked item, just under the bar.
+  case grow
+  /// Starts as the clicked item's capsule and stretches into the card ("dynamic island").
+  case island
+
+  static let defaultsKey = "popupStyle"
+  static var current: PopupStyle {
+    PopupStyle(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .island
+  }
+
+  var title: String { self == .grow ? "Grow" : "Island" }
 }
 
-final class PopupPanel: NSPanel {
-  var top: CGFloat = 0
-  var midX: CGFloat = 0
-  var limit: NSRect = .zero
+struct PopupEntry {
+  let id: String
+  /// The clicked bar item, in canvas coordinates (top-left origin).
+  let item: CGRect
+  let content: AnyView
+  var anchorX: CGFloat { item.midX }
+}
 
-  init() {
-    super.init(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
-               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+final class PopupState: ObservableObject {
+  @Published var entry: PopupEntry?
+  @Published var visible = false
+  /// Size of the visible card; animated when the content changes.
+  @Published var size: CGSize = .zero
+  var canvasWidth: CGFloat = 0
+  /// Distance from the canvas top to the card's top edge (just under the bar).
+  var cardTop: CGFloat = 0
+  var style: PopupStyle = .grow
+}
+
+/// One transparent canvas hanging under the bar. The popup card is drawn and moved inside it by
+/// SwiftUI, so switching between popups can glide instead of closing and reopening a window.
+/// Fully transparent areas let clicks through to the windows below.
+final class PopupPanel: NSPanel {
+  let screenFrame: NSRect
+
+  init(screen: NSScreen) {
+    screenFrame = screen.frame
+    let rect = screen.frame
+    super.init(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     isFloatingPanel = true
     level = .popUpMenu
     collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
@@ -93,15 +125,6 @@ final class PopupPanel: NSPanel {
   }
 
   override var canBecomeKey: Bool { true }
-
-  /// Keeps the panel hanging from the bar: top edge fixed, centred under the item, clamped to the screen.
-  func place(size: NSSize) {
-    let pad = Theme.popupPad
-    var x = midX - size.width / 2
-    x = min(max(x, limit.minX + 6 - pad), limit.maxX - 6 + pad - size.width)
-    let topEdge = top + pad
-    setFrame(NSRect(x: x, y: topEdge - size.height, width: size.width, height: size.height), display: true)
-  }
 }
 
 final class PopupManager {
@@ -112,27 +135,39 @@ final class PopupManager {
   private(set) var currentID: String?
   private var monitors: [Any] = []
   private var lastClosed: (id: String, at: Date)?
+  private var pendingClose: DispatchWorkItem?
 
-  func toggle<C: View>(id: String, midX: CGFloat, top: CGFloat, screen: NSScreen, content: () -> C) {
+  static let morph = Animation.spring(response: 0.36, dampingFraction: 0.84)
+
+  /// - item: the clicked bar item's frame in screen coordinates.
+  /// - top: screen y of the card's top edge.
+  func toggle<C: View>(id: String, item: NSRect, top: CGFloat, screen: NSScreen, content: () -> C) {
+    let f = screen.frame
+    let itemRect = CGRect(x: item.minX - f.minX, y: f.maxY - item.maxY, width: item.width, height: item.height)
+    pendingClose?.cancel()
+    pendingClose = nil
     if currentID == id { close(); return }
     // The mouse-down that closed this popup is followed by the button's own action — don't reopen.
     if let last = lastClosed, last.id == id, Date().timeIntervalSince(last.at) < 0.4 { return }
-    close(animated: false)
 
-    let state = PopupState()
-    let panel = PopupPanel()
-    panel.top = top
-    panel.midX = midX
-    panel.limit = screen.frame
-
-    let chrome = PopupChrome(state: state, content: content()) { [weak panel] size in
-      panel?.place(size: size)
+    // Another popup is open on the same screen: morph it into the new one.
+    if let panel, let state, panel.screenFrame == screen.frame {
+      let entry = PopupEntry(id: id, item: itemRect, content: AnyView(content()))
+      withAnimation(Self.morph) { state.entry = entry }
+      currentID = id
+      return
     }
-    let host = FirstMouseHostingView(rootView: chrome)
+
+    close(animated: false)
+    let state = PopupState()
+    state.canvasWidth = f.width
+    state.cardTop = f.maxY - top
+    state.style = .current
+    state.entry = PopupEntry(id: id, item: itemRect, content: AnyView(content()))
+    let panel = PopupPanel(screen: screen)
+    let host = FirstMouseHostingView(rootView: PopupCanvas(state: state))
     host.sizingOptions = []
     panel.contentView = host
-    let initial = host.fittingSize
-    panel.place(size: initial.width > 1 ? initial : NSSize(width: 300, height: 200))
     panel.orderFrontRegardless()
     panel.makeKey()
 
@@ -143,6 +178,8 @@ final class PopupManager {
   }
 
   func close(animated: Bool = true) {
+    pendingClose?.cancel()
+    pendingClose = nil
     guard let panel, let state else { return }
     if let id = currentID { lastClosed = (id, Date()) }
     removeMonitors()
@@ -150,8 +187,11 @@ final class PopupManager {
     self.panel = nil
     self.state = nil
     if animated {
-      withAnimation(.easeIn(duration: 0.13)) { state.visible = false }
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { panel.orderOut(nil) }
+      let island = state.style == .island
+      withAnimation(island ? .spring(response: 0.3, dampingFraction: 0.92) : .easeIn(duration: 0.13)) {
+        state.visible = false
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + (island ? 0.32 : 0.15)) { panel.orderOut(nil) }
     } else {
       panel.orderOut(nil)
     }
@@ -159,11 +199,18 @@ final class PopupManager {
 
   private func installMonitors() {
     removeMonitors()
+    // Clicks in other apps close at once.
     if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
       self?.close()
     }) { monitors.append(m) }
-    if let m = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] e in
-      if let self, e.window !== self.panel { self.close() }
+    // Clicks in our own bars: wait for the button action, which may switch to another popup
+    // instead (toggle cancels this pending close).
+    if let m = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp, .rightMouseUp], handler: { [weak self] e in
+      guard let self, e.window !== self.panel else { return e }
+      let work = DispatchWorkItem { [weak self] in self?.close() }
+      self.pendingClose?.cancel()
+      self.pendingClose = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
       return e
     }) { monitors.append(m) }
     if let m = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] e in
@@ -178,38 +225,82 @@ final class PopupManager {
   }
 }
 
-/// Frosted, rounded popup container with a spring "drop" animation.
-struct PopupChrome<Content: View>: View {
-  @ObservedObject var state: PopupState
-  let content: Content
-  let onResize: (CGSize) -> Void
+private struct PopupSizeKey: PreferenceKey {
+  static var defaultValue: [String: CGSize] = [:]
+  static func reduce(value: inout [String: CGSize], nextValue: () -> [String: CGSize]) {
+    value.merge(nextValue()) { $1 }
+  }
+}
 
+/// Draws the frosted popup card inside the canvas.
+/// - Opens by growing out of the clicked item (scale anchor follows the item, even when the card
+///   is pushed sideways by the screen edge).
+/// - Switching items slides and resizes the same card while the contents cross-fade.
+struct PopupCanvas: View {
+  @ObservedObject var state: PopupState
   private let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
 
   var body: some View {
-    content
-      .padding(12)
-      .frame(minWidth: 220, alignment: .leading)
-      .background(VisualEffect(material: .hudWindow).clipShape(shape))
-      .background(shape.fill(Theme.bar.opacity(0.55)))
-      .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
-      .shadow(color: .black.opacity(0.4), radius: 14, y: 8)
-      .scaleEffect(state.visible ? 1 : 0.9, anchor: .top)
-      .offset(y: state.visible ? 0 : -10)
-      .opacity(state.visible ? 1 : 0)
-      .padding(Theme.popupPad)
-      .fixedSize()
-      .background(
-        GeometryReader { g in
-          Color.clear
-            .onAppear { onResize(g.size) }
-            .onChange(of: g.size) { _, s in onResize(s) }
-        }
-      )
-      .environment(\.colorScheme, .dark)
-      .onAppear {
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.74)) { state.visible = true }
+    ZStack(alignment: .topLeading) {
+      Color.clear
+      if let entry = state.entry {
+        card(entry)
       }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .environment(\.colorScheme, .dark)
+    .onPreferenceChange(PopupSizeKey.self) { sizes in
+      guard let id = state.entry?.id, let size = sizes[id], size != state.size else { return }
+      if state.size == .zero || !state.visible {
+        // First measurement: place without animating, then play the opening spring.
+        state.size = size
+        DispatchQueue.main.async {
+          withAnimation(.spring(response: 0.34, dampingFraction: 0.74)) { state.visible = true }
+        }
+      } else {
+        withAnimation(PopupManager.morph) { state.size = size }
+      }
+    }
+  }
+
+  private func card(_ entry: PopupEntry) -> some View {
+    let size = state.size
+    let x = min(max(entry.anchorX - size.width / 2, 6), state.canvasWidth - 6 - size.width)
+    let island = state.style == .island
+    let open = state.visible
+    // Where the item sits along the card's top edge (0…1): the card grows out of that point.
+    let anchor = UnitPoint(x: size.width > 0 ? min(max((entry.anchorX - x) / size.width, 0), 1) : 0.5, y: 0)
+
+    // Island style: closed = exactly the clicked item's capsule; open = the card.
+    let frame = island && !open
+      ? entry.item
+      : CGRect(x: x, y: state.cardTop, width: size.width, height: size.height)
+    let shape = RoundedRectangle(cornerRadius: island && !open ? entry.item.height / 2 : 16, style: .continuous)
+
+    return ZStack(alignment: .topLeading) {
+      entry.content
+        .padding(12)
+        .frame(minWidth: 220, alignment: .leading)
+        .fixedSize()
+        .background(GeometryReader { g in
+          Color.clear.preference(key: PopupSizeKey.self, value: [entry.id: g.size])
+        })
+        .id(entry.id)
+        .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.06)),
+                                removal: .opacity.animation(.easeIn(duration: 0.1))))
+        // In island style the contents appear once the capsule has mostly stretched open.
+        .opacity(island ? (open ? 1 : 0) : 1)
+        .animation(island ? (open ? .easeOut(duration: 0.18).delay(0.12) : .easeIn(duration: 0.08)) : nil, value: open)
+    }
+    .frame(width: frame.width, height: frame.height, alignment: .topLeading)
+    .clipShape(shape)
+    .background(VisualEffect(material: .hudWindow).clipShape(shape))
+    .background(shape.fill(Theme.bar.opacity(0.55)))
+    .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+    .shadow(color: .black.opacity(open ? 0.4 : 0), radius: 14, y: 8)
+    .scaleEffect(island || open ? 1 : 0.6, anchor: anchor)
+    .opacity(island ? 1 : (open ? 1 : 0))
+    .offset(x: frame.minX, y: frame.minY + (island || open ? 0 : -6))
   }
 }
 

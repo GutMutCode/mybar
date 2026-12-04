@@ -229,7 +229,7 @@ struct PopupButton<Label: View, Popup: View>: View {
     onOpen?()
     PopupManager.shared.toggle(
       id: "\(ctx.id).\(id)",
-      midX: onScreen.midX,
+      item: onScreen,
       top: window.frame.minY - 4,
       screen: ctx.screen,
       content: popup

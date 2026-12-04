@@ -103,6 +103,8 @@ struct AppleWidget: View {
 }
 
 struct ApplePopup: View {
+  @AppStorage(PopupStyle.defaultsKey) private var popupStyle = PopupStyle.island.rawValue
+
   var body: some View {
     VStack(alignment: .leading, spacing: 1) {
       PopupHeader(symbol: "apple.logo", title: Host.current().localizedName ?? "Mac",
@@ -114,6 +116,10 @@ struct ApplePopup: View {
       PopupRow(symbol: "moon", title: "Sleep") { open("pmset sleepnow") }
       PopupDivider()
       PopupSection(title: "MyBar")
+      PopupRow(symbol: "rectangle.expand.vertical",
+               title: "Popup style: " + (PopupStyle(rawValue: popupStyle) ?? .island).title) {
+        popupStyle = PopupStyle.current == .grow ? PopupStyle.island.rawValue : PopupStyle.grow.rawValue
+      }
       PopupRow(symbol: "arrow.clockwise", title: "Reload MyBar") {
         PopupManager.shared.close()
         AppDelegate.relaunch()

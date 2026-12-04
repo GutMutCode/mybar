@@ -105,6 +105,7 @@ rm -r ~/Applications/MyBar.app
 
 ## Notes
 
+- Popups stretch out of the clicked item ("Island") and glide between items; the Apple menu switches to the "Grow" style.
 - The colour palette is Catppuccin Mocha with a pink accent; see `Theme` in `Sources/MyBar/Core.swift`.
 - The app icon is drawn in SwiftUI by `Resources/icon/make_icon.swift`
   (`swift Resources/icon/make_icon.swift Resources/icon/icon_1024.png`, then rebuild `Resources/AppIcon.icns` with `sips` + `iconutil`).
