@@ -1,4 +1,8 @@
-# MyBar
+<p align="center">
+  <img src="Resources/icon/icon_1024.png" width="160" alt="MyBar icon">
+</p>
+
+<h1 align="center">MyBar</h1>
 
 A native SwiftUI status bar for macOS, built to work with
 [yabai](https://github.com/koekeishiya/yabai) and [skhd](https://github.com/koekeishiya/skhd).
@@ -94,6 +98,8 @@ rm -r ~/Applications/MyBar.app
 ## Notes
 
 - The colour palette is Catppuccin Mocha with a pink accent; see `Theme` in `Sources/MyBar/Core.swift`.
+- The app icon is drawn in SwiftUI by `Resources/icon/make_icon.swift`
+  (`swift Resources/icon/make_icon.swift Resources/icon/icon_1024.png`, then rebuild `Resources/AppIcon.icns` with `sips` + `iconutil`).
 - MyBar sits above the native menu bar; turning on "Automatically hide and show the menu bar" is optional.
 - A fixed-volume output is labelled `고정` ("fixed") — change it in `RightWidgets.swift` if you prefer another word.
 

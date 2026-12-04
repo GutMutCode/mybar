@@ -13,6 +13,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/MyBar "$APP/Contents/MacOS/MyBar"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/bluetooth.sh "$APP/Contents/Resources/bluetooth.sh"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 chmod +x "$APP/Contents/Resources/bluetooth.sh"
 codesign --force --sign - "$APP" >/dev/null 2>&1
 ln -sf "$APP/Contents/MacOS/MyBar" /opt/homebrew/bin/mybar
