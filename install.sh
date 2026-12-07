@@ -15,7 +15,10 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/bluetooth.sh "$APP/Contents/Resources/bluetooth.sh"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 chmod +x "$APP/Contents/Resources/bluetooth.sh"
-codesign --force --sign - "$APP" >/dev/null 2>&1
+# Sign with a stable identity when one exists: the Accessibility grant (app menus) is tied to the
+# signature, and an ad-hoc signature changes with every build, so macOS would forget it each time.
+IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID/ {print $2; exit}')
+codesign --force --sign "${IDENTITY:--}" "$APP" >/dev/null 2>&1 || codesign --force --sign - "$APP" >/dev/null 2>&1
 ln -sf "$APP/Contents/MacOS/MyBar" /opt/homebrew/bin/mybar
 
 # Login item (LaunchAgent): starts at login, restarts only after a crash.

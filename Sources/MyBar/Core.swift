@@ -224,6 +224,8 @@ struct BarButtonStyle: ButtonStyle {
 /// A bar item that opens a popup panel anchored under itself.
 struct PopupButton<Label: View, Popup: View>: View {
   let id: String
+  /// Popups of the same group switch on hover once one of them is open (like a menu bar).
+  let group: String?
   let onOpen: (() -> Void)?
   let label: () -> Label
   let popup: () -> Popup
@@ -232,10 +234,12 @@ struct PopupButton<Label: View, Popup: View>: View {
   @State private var frame: CGRect = .zero
 
   init(id: String,
+       group: String? = nil,
        onOpen: (() -> Void)? = nil,
        @ViewBuilder label: @escaping () -> Label,
        @ViewBuilder popup: @escaping () -> Popup) {
     self.id = id
+    self.group = group
     self.onOpen = onOpen
     self.label = label
     self.popup = popup
@@ -255,6 +259,11 @@ struct PopupButton<Label: View, Popup: View>: View {
             }
         }
       )
+      .onHover { inside in
+        guard inside, let group, let current = PopupManager.shared.currentID,
+              current.hasPrefix("\(ctx.id).\(group)"), current != "\(ctx.id).\(id)" else { return }
+        open()
+      }
   }
 
   /// This item's frame in screen coordinates.

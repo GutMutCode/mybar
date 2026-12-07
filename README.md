@@ -26,7 +26,7 @@ It replaces the menu bar area with floating "islands", spring animations, and fr
 | Apple | logo | System Settings, Activity Monitor, lock, sleep, reload / quit MyBar |
 | Spaces | yabai spaces per display with real app icons; active space highlight slides between spaces | right-click: layout (BSP / Stack / Float), balance, create / destroy space |
 | Layout | current yabai layout, `n/m` position in a stack; expands on hover | click cycles bsp → stack → float |
-| Front app | icon + name, animated on switch | — |
+| Front app | icon + name, animated on switch | unfolds into the app's menus (Island popups, hover to switch, submenus, shortcuts) |
 | Media | now playing + equalizer animation (centered, only while something plays) | artwork, progress bar, previous / −15 s / play-pause / +15 s / next |
 | CPU | sparkline + usage | larger graph, top processes |
 | Wi-Fi | signal-strength symbol + SSID | IP, router, RSSI |
@@ -63,6 +63,11 @@ cd mybar
 `mybar` CLI into `/opt/homebrew/bin`, and installs a LaunchAgent
 (`~/Library/LaunchAgents/com.gutmutcode.mybar.plist`) so MyBar starts at login and is
 restarted if it crashes. Run it again after changing the code.
+
+The app menu reads the front app's menus through the Accessibility API, so the first click
+asks for permission (System Settings → Privacy & Security → Accessibility → MyBar).
+`install.sh` signs with your Apple Development identity when one is in the keychain, so the
+grant survives rebuilds; with an ad-hoc signature macOS forgets it after every build.
 
 ## CLI
 

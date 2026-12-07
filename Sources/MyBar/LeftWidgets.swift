@@ -34,6 +34,11 @@ struct BarView: View {
     return max(0, 2 * min(center - left, right - center))
   }
 
+  /// Width the front app's menu titles may take: up to the right group, media giving way.
+  private var menuRoom: CGFloat {
+    max(0, (edges["right"] ?? ctx.screen.frame.width) - (edges["front"] ?? 0) - 18)
+  }
+
   var body: some View {
     ZStack {
       Theme.bar
@@ -46,7 +51,9 @@ struct BarView: View {
             LayoutWidget()
           }
           .reveal(appeared, 1)
-          FrontAppWidget().reveal(appeared, 2)
+          FrontAppWidget(room: menuRoom)
+            .reportEdge("front") { $0.minX }
+            .reveal(appeared, 2)
         }
         .reportEdge("left") { $0.maxX }
         Spacer(minLength: 12)
@@ -304,27 +311,110 @@ struct LayoutWidget: View {
 // MARK: - Front app
 
 struct FrontAppWidget: View {
+  /// Width available up to the right group (the media island gives way while menus are open).
+  let room: CGFloat
+  @EnvironmentObject private var ctx: BarContext
   @ObservedObject private var app = FrontAppStore.shared
+  @ObservedObject private var menu = AppMenuStore.shared
+
+  private var expanded: Bool { menu.expandedBar == ctx.id }
 
   var body: some View {
     ZStack(alignment: .leading) {
-      HStack(spacing: 7) {
-        if let icon = app.icon {
-          Image(nsImage: icon).resizable().interpolation(.high).frame(width: 18, height: 18)
-        }
-        Text(app.name).font(Theme.font).lineLimit(1)
+      if expanded {
+        menuStrip
+          .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
+                                  removal: .move(edge: .bottom).combined(with: .opacity)))
+      } else {
+        nameButton
+          .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity),
+                                  removal: .move(edge: .top).combined(with: .opacity)))
       }
-      .id(app.name)
-      .transition(.asymmetric(
-        insertion: .move(edge: .bottom).combined(with: .opacity),
-        removal: .move(edge: .top).combined(with: .opacity)
-      ))
     }
-    .frame(maxWidth: 200, alignment: .leading)
     .frame(height: 30)
     .clipped()
-    .padding(.leading, 4)
-    .animation(Theme.spring, value: app.name)
+    .animation(Theme.spring, value: expanded)
+  }
+
+  // MARK: Folded: icon + name
+
+  private var nameButton: some View {
+    BarButton(action: { menu.expand(bar: ctx.id) }) {
+      ZStack(alignment: .leading) {
+        HStack(spacing: 7) {
+          if let icon = app.icon {
+            Image(nsImage: icon).resizable().interpolation(.high).frame(width: 18, height: 18)
+          }
+          Text(app.name).font(Theme.font).lineLimit(1)
+        }
+        .id(app.name)
+        .transition(.asymmetric(
+          insertion: .move(edge: .bottom).combined(with: .opacity),
+          removal: .move(edge: .top).combined(with: .opacity)
+        ))
+      }
+      // Hug the name (capped at 200) so the hover capsule fits it.
+      .frame(maxWidth: 200, alignment: .leading)
+      .fixedSize(horizontal: true, vertical: false)
+      .frame(height: 30)
+      .clipped()
+      .animation(Theme.spring, value: app.name)
+    }
+  }
+
+  // MARK: Unfolded: ‹  App  File  Edit  …  »
+
+  private var menuStrip: some View {
+    let (shown, more) = fit()
+    return HStack(spacing: 0) {
+      BarButton(action: { menu.collapse() }) {
+        Image(systemName: "chevron.left").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.dim)
+      }
+      ForEach(Array(shown.enumerated()), id: \.element.id) { i, title in
+        PopupButton(id: "appmenu.\(title.id)", group: "appmenu", onOpen: { menu.load(title) }) {
+          if i == 0 {
+            HStack(spacing: 6) {
+              if let icon = app.icon {
+                Image(nsImage: icon).resizable().interpolation(.high).frame(width: 16, height: 16)
+              }
+              Text(title.title).font(.system(size: 12, weight: .bold))
+            }
+          } else {
+            Text(title.title).font(Theme.font).opacity(title.enabled ? 1 : 0.4)
+          }
+        } popup: {
+          AppMenuPopup(root: .menu(title))
+        }
+        .transition(.opacity.combined(with: .offset(x: -8)))
+      }
+      if !more.isEmpty {
+        PopupButton(id: "appmenu.more", group: "appmenu") {
+          Image(systemName: "chevron.right.2").font(.system(size: 10, weight: .bold))
+        } popup: {
+          AppMenuPopup(root: .overflow(more))
+        }
+        .transition(.opacity)
+      }
+    }
+    .fixedSize()
+  }
+
+  /// Splits the titles into those that fit in `room` and the rest (behind "»").
+  private func fit() -> ([MenuNode], [MenuNode]) {
+    let titles = menu.titles
+    guard !titles.isEmpty else { return ([], []) }
+    let regular = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    let bold = NSFont.systemFont(ofSize: 12, weight: .bold)
+    let widths = titles.enumerated().map { i, t in
+      (t.title as NSString).size(withAttributes: [.font: i == 0 ? bold : regular]).width + 16 + (i == 0 ? 22 : 0)
+    }
+    let budget = room - 28 // "‹"
+    if widths.reduce(0, +) <= budget { return (titles, []) }
+    var used: CGFloat = 32 // "»"
+    var n = 0
+    while n < widths.count, used + widths[n] <= budget { used += widths[n]; n += 1 }
+    n = max(n, 1)
+    return (Array(titles.prefix(n)), Array(titles.dropFirst(n)))
   }
 }
 
