@@ -117,6 +117,7 @@ struct AppleWidget: View {
 
 struct ApplePopup: View {
   @AppStorage(PopupStyle.defaultsKey) private var popupStyle = PopupStyle.island.rawValue
+  @ObservedObject private var yabai = YabaiStore.shared
 
   var body: some View {
     VStack(alignment: .leading, spacing: 1) {
@@ -127,6 +128,13 @@ struct ApplePopup: View {
       PopupDivider()
       PopupRow(symbol: "lock", title: "Lock Screen") { open("pmset displaysleepnow") }
       PopupRow(symbol: "moon", title: "Sleep") { open("pmset sleepnow") }
+      PopupDivider()
+      PopupSection(title: "yabai")
+      PopupRow(symbol: yabai.responsive ? "arrow.triangle.2.circlepath" : "exclamationmark.triangle.fill",
+               title: yabai.responsive ? "Restart yabai" : "Restart yabai (not responding)") {
+        PopupManager.shared.close()
+        yabai.restartYabai()
+      }
       PopupDivider()
       PopupSection(title: "MyBar")
       PopupRow(symbol: "rectangle.expand.vertical",
@@ -239,6 +247,28 @@ struct LayoutWidget: View {
   private static let names = ["bsp": "BSP", "stack": "STACK", "float": "FLOAT"]
 
   var body: some View {
+    if yabai.responsive { layoutChip } else { stalledChip }
+  }
+
+  /// Shown when yabai stopped answering (e.g. after unplugging a display): click to restart it.
+  private var stalledChip: some View {
+    HStack(spacing: 5) {
+      Image(systemName: "exclamationmark.triangle.fill")
+      Text(hovering ? "Restart yabai" : "yabai")
+    }
+    .font(Theme.font)
+    .foregroundStyle(hovering ? Theme.crust : Theme.peach)
+    .padding(.horizontal, 9)
+    .frame(height: 24)
+    .background(Capsule(style: .continuous).fill(Theme.peach.opacity(hovering ? 1 : 0.15)))
+    .contentShape(Capsule())
+    .onHover { h in withAnimation(Theme.spring) { hovering = h } }
+    .onTapGesture { yabai.restartYabai() }
+    .help("yabai is not responding — click to restart it")
+    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+  }
+
+  @ViewBuilder private var layoutChip: some View {
     let space = yabai.visibleSpace(onDisplay: ctx.uuid)
     let status = space.map { yabai.layout(of: $0) } ?? LayoutStatus(type: "bsp", stack: nil)
     let name = Self.names[status.type] ?? status.type.uppercased()

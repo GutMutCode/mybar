@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import UniformTypeIdentifiers
 
 struct YSpace: Decodable, Identifiable, Equatable {
@@ -60,6 +61,26 @@ struct LayoutStatus: Equatable {
   let stack: String? // "2/5" in stack layout
 }
 
+/// Direct, time-limited access to the yabai client. A wedged yabai (it can deadlock when a display
+/// is unplugged) then costs one short wait instead of an ever-growing pile of blocked clients.
+enum Yabai {
+  static let path = ["/opt/homebrew/bin/yabai", "/usr/local/bin/yabai"]
+    .first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/opt/homebrew/bin/yabai"
+
+  /// Blocking; nil if yabai didn't answer within `timeout`.
+  static func call(_ args: [String], timeout: TimeInterval = 2) -> String? {
+    Shell.exec(path, args, timeout: timeout)
+  }
+}
+
+extension NSRunningApplication {
+  /// PIDs of running yabai processes (yabai isn't an app bundle, so ask the process list).
+  static var yabaiPIDs: [pid_t] {
+    (Shell.exec("/usr/bin/pgrep", ["-x", "yabai"], timeout: 2) ?? "")
+      .split(separator: "\n").compactMap { pid_t($0) }
+  }
+}
+
 final class YabaiStore: ObservableObject {
   static let shared = YabaiStore()
 
@@ -67,8 +88,15 @@ final class YabaiStore: ObservableObject {
   @Published private(set) var windows: [YWindow] = []
   @Published private(set) var displays: [YDisplay] = []
 
-  private var seq = 0
+  /// False after repeated unanswered queries: the bar shows a warning and offers a restart.
+  @Published private(set) var responsive = true
+
   private var scheduled = false
+  private var inFlight = false
+  private var pending = false
+  private var failures = 0
+  private var retryTimer: Timer?
+  private let queue = DispatchQueue(label: "mybar.yabai", qos: .userInitiated)
 
   private init() { refresh() }
 
@@ -82,16 +110,56 @@ final class YabaiStore: ObservableObject {
     }
   }
 
+  /// One query at a time: events arriving meanwhile collapse into a single follow-up.
   private func fetch() {
-    seq += 1
-    let mine = seq
-    let cmd = #"printf '{"s":%s,"w":%s,"d":%s}' "$(yabai -m query --spaces)" "$(yabai -m query --windows)" "$(yabai -m query --displays)""#
-    Shell.run(cmd) { out in
-      guard mine == self.seq,
-            let snap = try? JSONDecoder().decode(YSnapshot.self, from: Data(out.utf8)) else { return }
-      if snap.s != self.spaces { self.spaces = snap.s }
-      if snap.w != self.windows { self.windows = snap.w }
-      if snap.d != self.displays { self.displays = snap.d }
+    guard !inFlight else { pending = true; return }
+    inFlight = true
+    queue.async {
+      var snap: YSnapshot?
+      if let s = Yabai.call(["-m", "query", "--spaces"]),
+         let w = Yabai.call(["-m", "query", "--windows"]),
+         let d = Yabai.call(["-m", "query", "--displays"]) {
+        snap = try? JSONDecoder().decode(YSnapshot.self, from: Data(#"{"s":\#(s),"w":\#(w),"d":\#(d)}"#.utf8))
+      }
+      DispatchQueue.main.async { self.finish(snap) }
+    }
+  }
+
+  private func finish(_ snap: YSnapshot?) {
+    inFlight = false
+    if let snap {
+      failures = 0
+      if !responsive { withAnimation(Theme.spring) { responsive = true } }
+      retryTimer?.invalidate(); retryTimer = nil
+      if snap.s != spaces { spaces = snap.s }
+      if snap.w != windows { windows = snap.w }
+      if snap.d != displays { displays = snap.d }
+    } else {
+      failures += 1
+      if failures >= 2 && responsive { withAnimation(Theme.spring) { responsive = false } }
+      // A wedged yabai sends no more signals: poll gently until it answers again.
+      if retryTimer == nil {
+        retryTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.refresh() }
+      }
+    }
+    if pending { pending = false; refresh() }
+  }
+
+  /// `yabai --restart-service`, then re-query once it's back.
+  func restartYabai() {
+    queue.async {
+      let old = Set(NSRunningApplication.yabaiPIDs)
+      _ = Yabai.call(["--restart-service"], timeout: 10)
+      // A wedged yabai may never act on the polite SIGTERM and keep holding its socket:
+      // if it's still around, kill it and start the service once more.
+      Thread.sleep(forTimeInterval: 2)
+      let stuck = old.intersection(NSRunningApplication.yabaiPIDs)
+      if !stuck.isEmpty {
+        stuck.forEach { kill($0, SIGKILL) }
+        Thread.sleep(forTimeInterval: 0.5)
+        _ = Yabai.call(["--restart-service"], timeout: 10)
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.refresh() }
     }
   }
 
@@ -128,7 +196,7 @@ final class YabaiStore: ObservableObject {
   // MARK: Actions
 
   func focus(space: Int) {
-    Shell.run("yabai -m space --focus \(space)") { _ in self.refresh() }
+    run(["-m", "space", "--focus", String(space)])
   }
 
   /// "cycle" | "bsp" | "stack" | "float" — same code path as `mybar --layout` (used by skhd).
@@ -140,7 +208,14 @@ final class YabaiStore: ObservableObject {
   }
 
   func run(_ args: String) {
-    Shell.run("yabai -m \(args)") { _ in self.refresh() }
+    run(["-m"] + args.split(separator: " ").map(String.init))
+  }
+
+  func run(_ args: [String]) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      _ = Yabai.call(args)
+      DispatchQueue.main.async { self.refresh() }
+    }
   }
 }
 

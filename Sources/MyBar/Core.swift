@@ -57,16 +57,15 @@ enum Layout {
   static func apply(_ mode: String, space: String?) -> Int32 {
     guard mode == "cycle" || modes.contains(mode) else { CLI.usage(); return 1 }
     if let space, Int(space) == nil { CLI.usage(); return 1 }
-    let sel = space.map { " \($0)" } ?? ""
 
     var target = mode
     if mode == "cycle" {
-      let json = Shell.runSync("yabai -m query --spaces --space\(sel)")
+      let json = Yabai.call(["-m", "query", "--spaces", "--space"] + (space.map { [$0] } ?? [])) ?? ""
       let info = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
       guard let current = info?["type"] as? String else { return 1 } // yabai not running
       target = next(after: current)
     }
-    Shell.runSync("yabai -m space\(sel) --layout \(target)")
+    _ = Yabai.call(["-m", "space"] + (space.map { [$0] } ?? []) + ["--layout", target])
 
     CLI.post("trigger:yabai_layout_change")
     return 0
@@ -101,6 +100,38 @@ enum Shell {
     do { try process.run() } catch { return "" }
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  /// Runs an executable directly (no shell) and kills it if it hasn't finished within `timeout`.
+  /// Returns nil on timeout or launch failure. Blocking — call off the main thread.
+  static func exec(_ path: String, _ args: [String], timeout: TimeInterval) -> String? {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: path)
+    process.arguments = args
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+    let done = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in done.signal() }
+    do { try process.run() } catch { return nil }
+
+    // Drain the pipe concurrently so a large reply can't block the child on a full buffer.
+    var data = Data()
+    let reader = DispatchGroup()
+    reader.enter()
+    DispatchQueue.global(qos: .utility).async {
+      data = pipe.fileHandleForReading.readDataToEndOfFile()
+      reader.leave()
+    }
+
+    if done.wait(timeout: .now() + timeout) == .timedOut {
+      process.terminate()
+      if done.wait(timeout: .now() + 0.3) == .timedOut { kill(process.processIdentifier, SIGKILL) }
+      _ = reader.wait(timeout: .now() + 0.5)
+      return nil
+    }
+    reader.wait()
     return String(decoding: data, as: UTF8.self)
   }
 
