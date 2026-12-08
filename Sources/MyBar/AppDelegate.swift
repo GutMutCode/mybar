@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     _ = BluetoothStore.shared
     _ = MediaStore.shared
     _ = RevealStore.shared
+    _ = SecureInputStore.shared
     _ = FrontAppStore.shared
 
     buildBars()

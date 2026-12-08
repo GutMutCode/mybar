@@ -58,6 +58,7 @@ struct BarView: View {
         .reportEdge("left") { $0.maxX }
         Spacer(minLength: 12)
         HStack(spacing: 6) {
+          SecureInputWidget()
           Island {
             CPUWidget()
             WiFiWidget()
