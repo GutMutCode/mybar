@@ -535,7 +535,7 @@ struct MediaPopup: View {
       }
       if media.canSeek { MediaProgress() }
       HStack(spacing: media.canSeek ? 8 : 22) {
-        MediaButton(symbol: "backward.fill", size: media.canSeek ? 11 : 15, subtle: media.canSeek) { media.command("previous") }
+        MediaButton(symbol: "backward.fill", size: media.canSeek ? 11 : 15, subtle: media.canSeek) { media.previous() }
         if media.canSeek {
           MediaButton(symbol: "gobackward.15", size: 17) { media.skip(-15) }
         }
@@ -545,7 +545,7 @@ struct MediaPopup: View {
         if media.canSeek {
           MediaButton(symbol: "goforward.15", size: 17) { media.skip(15) }
         }
-        MediaButton(symbol: "forward.fill", size: media.canSeek ? 11 : 15, subtle: media.canSeek) { media.command("next") }
+        MediaButton(symbol: "forward.fill", size: media.canSeek ? 11 : 15, subtle: media.canSeek) { media.next() }
       }
     }
     .frame(width: 240)

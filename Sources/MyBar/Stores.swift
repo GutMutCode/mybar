@@ -321,6 +321,83 @@ final class MediaStore: ObservableObject {
     }
   }
 
+  /// Next / previous track. YouTube in Chrome ignores the system commands on a single video, so
+  /// for it press the player's own buttons (needs Chrome's View › Developer › Allow JavaScript
+  /// from Apple Events); anything else gets the usual Now Playing command.
+  func next() { youTube(Self.nextJS) { ok in if !ok { self.command("next") } } }
+  func previous() { youTube(Self.previousJS) { ok in if !ok { self.command("previous") } } }
+
+  /// YouTube's own shortcut (Shift+N). Its next button is hidden on a single video, and a
+  /// programmatic click on it does nothing, but the keyboard handler still runs.
+  private static let nextJS = """
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "N", code: "KeyN", keyCode: 78,
+      which: 78, shiftKey: true, bubbles: true, cancelable: true }));
+    return "ok";
+    """
+  /// In a playlist, YouTube's Shift+P; otherwise go back to the previously watched video.
+  private static let previousJS = """
+    if (new URLSearchParams(location.search).has("list")) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "P", code: "KeyP", keyCode: 80,
+        which: 80, shiftKey: true, bubbles: true, cancelable: true }));
+      return "ok";
+    }
+    if (history.length > 1) { history.back(); return "ok"; }
+    return "nohistory";
+    """
+
+  /// Runs `action` in the Chrome YouTube tab that is playing the current Now Playing title.
+  private static let chromeScript = """
+    on run argv
+      set js to item 1 of argv
+      if application "Google Chrome" is not running then return "none"
+      try
+        tell application "Google Chrome"
+          repeat with w in windows
+            repeat with t in tabs of w
+              if URL of t contains "youtube.com/" then
+                set r to execute t javascript js
+                if r is "ok" then return "ok"
+              end if
+            end repeat
+          end repeat
+        end tell
+      on error msg number n
+        return "error " & n & ": " & msg
+      end try
+      return "none"
+    end run
+    """
+
+  private func youTube(_ action: String, done: @escaping (Bool) -> Void) {
+    // A JS string literal in plain ASCII: osascript, started from the login agent without a
+    // UTF-8 locale, would garble non-ASCII arguments (e.g. Korean titles never matched).
+    let wanted = "\"" + title.utf16.map { c -> String in
+      switch c {
+      case 0x20...0x7E where c != 0x22 && c != 0x5C: return String(UnicodeScalar(UInt8(c)))
+      default: return String(format: "\\u%04x", c)
+      }
+    }.joined() + "\""
+    // Only the tab whose media session shows the current title (other YouTube tabs are skipped).
+    let js = """
+      (function () {
+        var m = navigator.mediaSession && navigator.mediaSession.metadata;
+        var t = m ? m.title : document.title.replace(/ - YouTube$/, "");
+        if (t !== \(wanted)) return "skip";
+        \(action)
+      })()
+      """
+    DispatchQueue.global(qos: .userInitiated).async {
+      let out = Shell.exec("/usr/bin/osascript", ["-e", Self.chromeScript, js], timeout: 4)
+      let result = out?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "timeout"
+      let ok = result == "ok"
+      if !ok { NSLog("MyBar YouTube control: %@", result) }
+      DispatchQueue.main.async {
+        done(ok)
+        if ok { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.poll() } }
+      }
+    }
+  }
+
   /// Jump `delta` seconds from the current position (e.g. ±15).
   func skip(_ delta: Double) {
     guard canSeek else { return }
@@ -330,3 +407,4 @@ final class MediaStore: ObservableObject {
     command(String(format: "seek %.2f", target))
   }
 }
+

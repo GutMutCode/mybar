@@ -65,6 +65,10 @@ cd mybar
 (`~/Library/LaunchAgents/com.gutmutcode.mybar.plist`) so MyBar starts at login and is
 restarted if it crashes. Run it again after changing the code.
 
+Previous / next on YouTube in Chrome go through the page itself (YouTube ignores the system
+commands on a single video), which needs Chrome's **View → Developer → Allow JavaScript from
+Apple Events** (per profile) and, on first use, allowing MyBar to control Google Chrome.
+
 The app menu reads the front app's menus through the Accessibility API, so the first click
 asks for permission (System Settings → Privacy & Security → Accessibility → MyBar).
 `install.sh` signs with your Apple Development identity when one is in the keychain, so the
