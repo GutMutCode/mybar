@@ -111,11 +111,70 @@ final class AppMenuStore: ObservableObject {
   }
 
   /// Runs a menu item: folds everything away first, then presses the real item.
+  /// Shown in the open popup when an item could not be run from MyBar.
+  @Published var hint: String?
+
+  /// Items some apps only change on a real click (a script must not be able to flip them),
+  /// e.g. Chrome's "Allow JavaScript from Apple Events".
+  static func isProtected(_ node: MenuNode) -> Bool {
+    node.title.localizedCaseInsensitiveContains("JavaScript from Apple Events")
+  }
+
+  static let protectedHint = "This app only accepts a real click on this item. Hide MyBar and pick it from the app's own menu; MyBar comes back when that menu closes."
+
   func press(_ node: MenuNode) {
+    if Self.isProtected(node) {
+      withAnimation(PopupManager.morph) { hint = Self.protectedHint }
+      return
+    }
+    let element = node.element
+    guard node.checked else {
+      PopupManager.shared.close()
+      collapse()
+      queue.async { _ = AXUIElementPerformAction(element, kAXPressAction as CFString) }
+      return
+    }
+    // A checked item must lose its check: if it didn't, the app ignored the press.
+    queue.async {
+      _ = AXUIElementPerformAction(element, kAXPressAction as CFString)
+      Thread.sleep(forTimeInterval: 0.4)
+      let mark: String = Self.attr(element, kAXMenuItemMarkCharAttribute) ?? ""
+      DispatchQueue.main.async {
+        if mark.isEmpty {
+          PopupManager.shared.close()
+          self.collapse()
+        } else {
+          withAnimation(PopupManager.morph) { self.hint = Self.protectedHint }
+        }
+      }
+    }
+  }
+
+  private var restoreObserver: NSObjectProtocol?
+  private var restoreTimer: Timer?
+
+  /// Hides every bar so the app's own menu bar shows (same as `mybar --toggle`), and brings
+  /// them back once a menu of that menu bar has been used and closed (or after 30 s).
+  func hideBarForNativeMenu() {
     PopupManager.shared.close()
     collapse()
-    let element = node.element
-    queue.async { _ = AXUIElementPerformAction(element, kAXPressAction as CFString) }
+    guard restoreObserver == nil else { return }
+    CLI.post("toggle")
+    restoreObserver = DistributedNotificationCenter.default().addObserver(
+      forName: NSNotification.Name("com.apple.HIToolbox.endMenuTrackingNotification"), object: nil, queue: .main
+    ) { [weak self] _ in
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self?.restoreBar() }
+    }
+    restoreTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: false) { [weak self] _ in self?.restoreBar() }
+  }
+
+  private func restoreBar() {
+    guard let restoreObserver else { return }
+    DistributedNotificationCenter.default().removeObserver(restoreObserver)
+    self.restoreObserver = nil
+    restoreTimer?.invalidate()
+    restoreTimer = nil
+    CLI.post("toggle")
   }
 
   // MARK: AX helpers (background queue)
@@ -214,6 +273,20 @@ struct AppMenuPopup: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 1) {
+      if let hint = store.hint {
+        VStack(alignment: .leading, spacing: 6) {
+          Label(hint, systemImage: "lock.fill")
+            .font(.system(size: 11.5))
+            .foregroundStyle(Theme.peach)
+            .fixedSize(horizontal: false, vertical: true)
+          PopupRow(symbol: "menubar.rectangle", title: "Hide MyBar (show the app's menu)") {
+            store.hideBarForNativeMenu()
+          }
+        }
+        .frame(width: 260, alignment: .leading)
+        .padding(.bottom, 4)
+        PopupDivider()
+      }
       if let level = stack.last {
         PopupRow(symbol: "chevron.left", title: level.title) {
           withAnimation(PopupManager.morph) { _ = stack.popLast() }
@@ -231,6 +304,7 @@ struct AppMenuPopup: View {
     .frame(minWidth: 200, alignment: .leading)
     .id(stack.count)
     .transition(.opacity)
+    .onDisappear { store.hint = nil }
   }
 
   @ViewBuilder
@@ -266,6 +340,8 @@ struct AppMenuPopup: View {
       } trailing: {
         if item.submenu != nil || topLevel {
           Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.dim)
+        } else if AppMenuStore.isProtected(item) {
+          Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(Theme.dim)
         } else if !item.shortcut.isEmpty {
           Text(item.shortcut).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.dim)
         }
